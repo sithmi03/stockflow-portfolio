@@ -1,0 +1,231 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  EMPLOYEE
+}
+
+enum MovementType {
+  STOCK_IN
+  STOCK_OUT
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(EMPLOYEE)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  stockMovements StockMovement[]
+  phase8PurchaseOrders PurchaseOrder[] @relation("PurchaseCreatedBy")
+  phase8ReceivedOrders PurchaseOrder[] @relation("PurchaseReceivedBy")
+  phase8CancelledOrders PurchaseOrder[] @relation("PurchaseCancelledBy")
+  phase8Sales Sale[]
+  phase9Expenses Expense[] @relation("ExpenseCreatedBy")
+  phase9VoidedExpenses Expense[] @relation("ExpenseVoidedBy")
+  sessionVersion Int @default(0)
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products Product[]
+}
+
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String
+  email     String?
+  phone     String?
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products Product[]
+  phase8PurchaseOrders PurchaseOrder[]
+}
+
+model Product {
+  id            String   @id @default(cuid())
+  name          String
+  sku           String   @unique
+  description   String?
+  costPrice     Decimal  @db.Decimal(12, 2)
+  sellingPrice  Decimal  @db.Decimal(12, 2)
+  stockQuantity Int      @default(0)
+  reorderLevel  Int      @default(10)
+  imageUrl      String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id])
+
+  stockMovements StockMovement[]
+  phase8PurchaseItems PurchaseOrderItem[]
+  phase8SaleItems SaleItem[]
+}
+
+model StockMovement {
+  id        String       @id @default(cuid())
+  type      MovementType
+  quantity  Int
+  reason    String?
+  createdAt DateTime     @default(now())
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  userId String
+  user   User @relation(fields: [userId], references: [id])
+
+  @@index([productId, createdAt])
+}
+
+// StockFlow phase 8: purchases and sales
+enum PurchaseOrderStatus {
+  PENDING
+  RECEIVED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id            String @id @default(cuid())
+  reference     String @unique
+  supplierId    String
+  supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  supplierName  String
+  createdById   String
+  createdBy     User @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  receivedById  String?
+  receivedBy    User? @relation("PurchaseReceivedBy", fields: [receivedById], references: [id], onDelete: Restrict)
+  cancelledById String?
+  cancelledBy   User? @relation("PurchaseCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
+  status        PurchaseOrderStatus @default(PENDING)
+  total         Decimal @db.Decimal(20, 2)
+  notes         String?
+  createdAt     DateTime @default(now())
+  receivedAt    DateTime?
+  cancelledAt   DateTime?
+  items         PurchaseOrderItem[]
+
+  @@index([status, createdAt])
+  @@index([supplierId])
+}
+
+model PurchaseOrderItem {
+  id              String @id @default(cuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  productId       String
+  product         Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productName     String
+  sku             String
+  quantity        Int
+  unitCost        Decimal @db.Decimal(12, 2)
+
+  @@unique([purchaseOrderId, productId])
+  @@index([productId])
+}
+
+model Sale {
+  id           String @id @default(cuid())
+  reference    String @unique
+  customerName String
+  createdById  String
+  createdBy    User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  total        Decimal @db.Decimal(20, 2)
+  notes        String?
+  createdAt    DateTime @default(now())
+  items        SaleItem[]
+
+  @@index([createdAt])
+  issuerName String?
+  issuerEmail String?
+  issuerPhone String?
+  issuerAddress String?
+}
+
+model SaleItem {
+  id          String @id @default(cuid())
+  saleId      String
+  sale        Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  productId   String
+  product     Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productName String
+  sku         String
+  quantity    Int
+  unitPrice   Decimal @db.Decimal(12, 2)
+  unitCost    Decimal @db.Decimal(12, 2)
+
+  @@unique([saleId, productId])
+  @@index([productId])
+}
+
+// StockFlow phase 9: operating expenses
+enum ExpenseCategory {
+  RENT
+  UTILITIES
+  SALARIES
+  TRANSPORT
+  MARKETING
+  MAINTENANCE
+  OTHER
+}
+
+model Expense {
+  id           String @id @default(cuid())
+  reference    String @unique
+  category     ExpenseCategory
+  description  String
+  amount       Decimal @db.Decimal(12, 2)
+  occurredOn   DateTime @db.Date
+  createdAt    DateTime @default(now())
+  createdById  String
+  createdBy    User @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedAt     DateTime?
+  voidedById   String?
+  voidedBy     User? @relation("ExpenseVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  voidReason   String?
+
+  @@index([occurredOn, voidedAt])
+  @@index([category])
+}
+
+// StockFlow phase 11: settings and session security
+model BusinessSettings {
+  id                  String @id
+  businessName        String @default("StockFlow")
+  contactEmail        String?
+  phone               String?
+  address             String?
+  defaultReorderLevel Int @default(10)
+  updatedAt           DateTime @updatedAt
+}
+
+model AuthThrottle {
+  id        String @id
+  attempts  Int @default(0)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
